@@ -1,0 +1,37 @@
+version: "3.9"
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: redis-server --appendonly yes
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: relaycore
+      POSTGRES_PASSWORD: relaycore_dev_password
+      POSTGRES_DB: relaycore
+    ports:
+      - "5432:5432"
+
+  relaycore:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      BROKER_TYPE: "redis"
+      REDIS_URL: "redis://redis:6379/0"
+      WORKER_CONCURRENCY: "8"
+    depends_on:
+      - redis
+      - postgres
+
+  mock-receiver:
+    build: .
+    command: ["uvicorn", "relaycore.mock_receiver:mock_app", "--host", "0.0.0.0", "--port", "9000"]
+    ports:
+      - "9000:9000"
