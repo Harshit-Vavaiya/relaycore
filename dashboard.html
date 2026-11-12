@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RelayCore — Real-Time Telemetry &amp; Queue Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #131a26;
+      --border: #232e42;
+      --text: #e2e8f0;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --purple: #a855f7;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand h1 { font-size: 1.4rem; font-weight: 700; letter-spacing: -0.02em; }
+    .badge {
+      font-size: 0.75rem;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+      background: rgba(34, 197, 94, 0.15);
+      color: var(--green);
+      border: 1px solid rgba(34, 197, 94, 0.3);
+    }
+    .badge.offline {
+      background: rgba(239, 68, 68, 0.15);
+      color: var(--red);
+      border-color: rgba(239, 68, 68, 0.3);
+    }
+    .actions { display: flex; gap: 10px; }
+    button {
+      background: var(--accent);
+      color: #06101c;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    button.danger {
+      background: rgba(239, 68, 68, 0.15);
+      color: var(--red);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card .label { font-size: 0.75rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.05em; }
+    .card .value { font-size: 1.75rem; font-weight: 700; margin-top: 4px; }
+    .card .sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .panels {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+      margin-bottom: 24px;
+    }
+    @media (max-width: 900px) { .panels { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+      overflow-x: auto;
+    }
+    .panel h2 { font-size: 1rem; margin-bottom: 14px; font-weight: 600; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+    .pill.ok { background: rgba(34, 197, 94, 0.15); color: var(--green); }
+    .pill.err { background: rgba(239, 68, 68, 0.15); color: var(--red); }
+    .pill.warn { background: rgba(245, 158, 11, 0.15); color: var(--amber); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>RelayCore Telemetry</h1>
+      <span id="wsStatus" class="badge offline">Connecting...</span>
+    </div>
+    <div class="actions">
+      <button onclick="injectTestEvent()">+ Enqueue Test Event</button>
+      <button class="danger" onclick="replayAllDLQ()">Replay All DLQ</button>
+    </div>
+  </header>
+
+  <section class="grid">
+    <div class="card">
+      <div class="label">Active Workers</div>
+      <div class="value" id="mWorkers">0</div>
+      <div class="sub">Concurrent dispatch pool</div>
+    </div>
+    <div class="card">
+      <div class="label">Throughput</div>
+      <div class="value" id="mThroughput">0.0/s</div>
+      <div class="sub">30s rolling window</div>
+    </div>
+    <div class="card">
+      <div class="label">p95 Latency</div>
+      <div class="value" id="mP95">0 ms</div>
+      <div class="sub" id="mP50">p50: 0 ms</div>
+    </div>
+    <div class="card">
+      <div class="label">Failure Rate</div>
+      <div class="value" id="mFailRate">0%</div>
+      <div class="sub" id="mTotal">Total attempts: 0</div>
+    </div>
+  </section>
+
+  <section class="grid">
+    <div class="card"><div class="label">PENDING</div><div class="value" id="qPending">0</div></div>
+    <div class="card"><div class="label">LEASED</div><div class="value" style="color:var(--accent)" id="qLeased">0</div></div>
+    <div class="card"><div class="label">RETRY_WAIT</div><div class="value" style="color:var(--amber)" id="qRetry">0</div></div>
+    <div class="card"><div class="label">DELIVERED</div><div class="value" style="color:var(--green)" id="qDelivered">0</div></div>
+    <div class="card"><div class="label">DEAD_LETTER (DLQ)</div><div class="value" style="color:var(--red)" id="qDlq">0</div></div>
+  </section>
+
+  <section class="panels">
+    <div class="panel">
+      <h2>Destination Host Breakdown</h2>
+      <table>
+        <thead>
+          <tr><th>Host</th><th>Total</th><th>Success</th><th>Fail %</th><th>p95 (ms)</th></tr>
+        </thead>
+        <tbody id="hostTable">
+          <tr><td colspan="5" style="color:var(--muted)">No dispatch activity yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <h2>Dead-Letter Queue (DLQ)</h2>
+      <table>
+        <thead>
+          <tr><th>Job ID</th><th>Attempts</th><th>Last Error</th><th>Action</th></tr>
+        </thead>
+        <tbody id="dlqTable">
+          <tr><td colspan="4" style="color:var(--muted)">No quarantined jobs.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>Live Delivery Audit Stream</h2>
+    <table>
+      <thead>
+        <tr><th>Time</th><th>Job ID</th><th>Host</th><th>Attempt</th><th>Status</th><th>Latency</th><th>Detail</th></tr>
+      </thead>
+      <tbody id="eventsTable">
+        <tr><td colspan="7" style="color:var(--muted)">Waiting for events...</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <script>
+    function renderSnapshot(data) {
+      document.getElementById("mWorkers").textContent = data.active_workers;
+      document.getElementById("mThroughput").textContent = `${data.throughput_per_sec}/s`;
+      document.getElementById("mP95").textContent = `${data.p95_latency_ms} ms`;
+      document.getElementById("mP50").textContent = `p50: ${data.p50_latency_ms} ms`;
+      document.getElementById("mFailRate").textContent = `${data.overall_failure_rate_pct}%`;
+      document.getElementById("mTotal").textContent = `Total attempts: ${data.total_processed}`;
+
+      const qc = data.queue_counts || {};
+      document.getElementById("qPending").textContent = qc.PENDING || 0;
+      document.getElementById("qLeased").textContent = qc.LEASED || 0;
+      document.getElementById("qRetry").textContent = qc.RETRY_WAIT || 0;
+      document.getElementById("qDelivered").textContent = qc.DELIVERED || 0;
+      document.getElementById("qDlq").textContent = qc.DEAD_LETTER || 0;
+
+      const hosts = Object.entries(data.host_metrics || {});
+      const hostBody = document.getElementById("hostTable");
+      hostBody.innerHTML = hosts.length ? hosts.map(([host, m]) => `
+        <tr>
+          <td class="mono">${host}</td>
+          <td>${m.total}</td>
+          <td>${m.success}</td>
+          <td><span class="pill ${m.failure_rate_pct > 20 ? 'err' : 'ok'}">${m.failure_rate_pct}%</span></td>
+          <td>${m.p95_latency_ms}</td>
+        </tr>
+      `).join("") : `<tr><td colspan="5" style="color:var(--muted)">No dispatch activity yet.</td></tr>`;
+
+      const evs = data.recent_events || [];
+      const evBody = document.getElementById("eventsTable");
+      evBody.innerHTML = evs.length ? evs.slice(0, 20).map(ev => `
+        <tr>
+          <td class="mono">${new Date(ev.timestamp * 1000).toLocaleTimeString()}</td>
+          <td class="mono">${ev.job_id}</td>
+          <td class="mono">${ev.host}</td>
+          <td>#${ev.attempt}</td>
+          <td><span class="pill ${ev.success ? 'ok' : 'err'}">${ev.status_code || 'ERR'}</span></td>
+          <td>${ev.latency_ms} ms</td>
+          <td style="color:var(--muted)">${ev.error || 'OK'}</td>
+        </tr>
+      `).join("") : `<tr><td colspan="7" style="color:var(--muted)">Waiting for events...</td></tr>`;
+    }
+
+    async function refreshDLQ() {
+      try {
+        const res = await fetch("/api/v1/dlq?limit=20");
+        const jobs = await res.json();
+        const body = document.getElementById("dlqTable");
+        body.innerHTML = jobs.length ? jobs.map(j => `
+          <tr>
+            <td class="mono">${j.id}</td>
+            <td>${j.attempt_count}/${j.max_retries}</td>
+            <td style="color:var(--muted)">${(j.last_error || '').slice(0, 45)}</td>
+            <td><button class="secondary" onclick="replayJob('${j.id}')">Replay</button></td>
+          </tr>
+        `).join("") : `<tr><td colspan="4" style="color:var(--muted)">No quarantined jobs.</td></tr>`;
+      } catch (e) {}
+    }
+
+    async function replayJob(id) {
+      await fetch("/api/v1/dlq/replay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ job_ids: [id] })
+      });
+      refreshDLQ();
+    }
+
+    async function replayAllDLQ() {
+      await fetch("/api/v1/dlq/replay", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      });
+      refreshDLQ();
+    }
+
+    async function injectTestEvent() {
+      await fetch("/api/v1/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_url: "http://127.0.0.1:9000/webhook",
+          payload: { sensor_id: "enocean-temp-01", celsius: 22.4, ts: Date.now() },
+          priority: 2
+        })
+      });
+    }
+
+    function connectWS() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/telemetry`);
+      const badge = document.getElementById("wsStatus");
+
+      ws.onopen = () => {
+        badge.textContent = "Live WebSocket";
+        badge.classList.remove("offline");
+      };
+      ws.onmessage = (evt) => {
+        renderSnapshot(JSON.parse(evt.data));
+      };
+      ws.onclose = () => {
+        badge.textContent = "Reconnecting...";
+        badge.classList.add("offline");
+        setTimeout(connectWS, 2000);
+      };
+    }
+
+    connectWS();
+    setInterval(refreshDLQ, 2500);
+    refreshDLQ();
+  </script>
+</body>
+</html>
